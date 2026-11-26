@@ -83,7 +83,7 @@ portrait:
 | `orientation` | `auto` | `auto` follows the screen; `landscape` or `portrait` fixes it. |
 | `height` | `fill` | `fill` = rest of the screen, or a CSS height (`600px`, `70vh`). |
 | `gap` | `6` | Space between pane and tiles, in px. |
-| `landscape` / `portrait` | see below | `main_position` (`left`/`right`, `top`/`bottom`), `main_size` (% of the card), `columns` (a number, or `auto`), `rows` (`0` = as many as needed). |
+| `landscape` / `portrait` | see below | `main_position` (`left`/`right`, `top`/`bottom`), `main_size` (% of the card, or `auto`), `columns` (a number, or `auto`), `rows` (`0` = as many as needed). |
 
 Layout defaults: landscape `left`, `60`%, 3 columns; portrait `top`, `45`%, 3 columns; rows `0`.
 
@@ -95,6 +95,19 @@ fixed columns and a tile ratio, the tiles keep their shape and the grid scrolls 
 ```yaml
 tile_ratio: 16:9        # or: native
 landscape:
+  columns: auto
+```
+
+**Large pane size `auto`** (`main_size: auto`) gives the grid only the room its tiles need and the large pane
+everything else, so there is no empty band around the grid on any screen. In portrait the grid is as tall as
+its rows (the tiles' width comes from the card's width); in landscape it is as wide as its columns (the tiles'
+height comes from the card's height). A row is as tall as its tallest tile. The pane is never smaller than
+20% or bigger than 90% of the card; if the tiles need more than that leaves, the grid scrolls.
+
+```yaml
+tile_ratio: native
+portrait:
+  main_size: auto
   columns: auto
 ```
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v2026.11.26.6
+
+**Added**
+- **Large pane size: Auto** (`main_size: auto`, per orientation). The grid takes only the room its tiles need and
+  the large pane gets the rest, so there is no empty band above and below (portrait) or beside (landscape) the
+  grid, whatever the screen. A row is as tall as its tallest tile (a 4:3 camera in a 16:9 grid makes its row
+  taller). The pane stays between 20% and 90% of the card. In the editor, **Large pane size** has an Auto
+  checkbox next to the percent slider.
+
 ## v2026.11.26.5
 
 **Added**
