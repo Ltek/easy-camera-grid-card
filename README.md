@@ -73,6 +73,7 @@ portrait:
 | `main_camera` | first camera | The camera in the large pane when the card starts. |
 | `tile_mode` | `snapshot` | Default tile: `snapshot` (JPEG) or `live` (stream). |
 | `refresh_seconds` | `2` | Default snapshot refresh, in seconds (0.5 or more). |
+| `tile_ratio` | `cell` | The shape of a tile. `cell`: tiles fill the cells the columns and rows make (as before). `16:9`: every tile is 16:9; a camera with another ratio fills its tile (the edges are cropped) unless it has its own `fit`. `native`: each tile has its camera's own ratio and shows the whole picture (a camera you haven't had a picture from yet starts as 16:9). |
 | `tile_fit` | `cover` | `cover` fills the tile (crops), `contain` shows the whole picture, `fill` stretches. |
 | `show_names` | `true` | Camera name on each tile. |
 | `main_fit` | `contain` | Fit of the large pane. |
@@ -82,13 +83,24 @@ portrait:
 | `orientation` | `auto` | `auto` follows the screen; `landscape` or `portrait` fixes it. |
 | `height` | `fill` | `fill` = rest of the screen, or a CSS height (`600px`, `70vh`). |
 | `gap` | `6` | Space between pane and tiles, in px. |
-| `landscape` / `portrait` | see below | `main_position` (`left`/`right`, `top`/`bottom`), `main_size` (% of the card), `columns`, `rows` (`0` = as many as needed). |
+| `landscape` / `portrait` | see below | `main_position` (`left`/`right`, `top`/`bottom`), `main_size` (% of the card), `columns` (a number, or `auto`), `rows` (`0` = as many as needed). |
 
 Layout defaults: landscape `left`, `60`%, 3 columns; portrait `top`, `45`%, 3 columns; rows `0`.
 
+**Columns `auto`** picks the number of columns that makes the tiles biggest for the room the grid has (and
+works it out again when the screen turns). With `tile_ratio: 16:9` or `native` the tiles keep their shape, so
+`auto` fits all of them and centres the grid; a set number of `rows` then only decides the columns. With
+fixed columns and a tile ratio, the tiles keep their shape and the grid scrolls when they don't all fit.
+
+```yaml
+tile_ratio: 16:9        # or: native
+landscape:
+  columns: auto
+```
+
 ### Fitting a 16:10 tablet
 
-Tiles fill their part of the card, so their shape comes from the columns and rows. For 12 tiles in
+With the default `tile_ratio: cell`, tiles fill their part of the card, so their shape comes from the columns and rows (or use `tile_ratio: 16:9` with `columns: auto`). For 12 tiles in
 landscape, `columns: 2` with `main_size: 66` gives tiles close to 16:9, so `cover` crops very little.
 
 ## Good to know

@@ -1,5 +1,5 @@
 // Easy Camera Grid Card (Ltek) — Home Assistant Dashboard card: one large live camera + a grid of snapshots
-// Version: v2026.11.18.4
+// Version: v2026.11.26.5
 //
 // One camera plays live in the large pane (Home Assistant's own ha-camera-stream: WebRTC, HLS or MJPEG,
 // whatever the camera offers). Every other camera is a tile in the grid. A tile is a JPEG snapshot from
@@ -17,7 +17,7 @@
 // Vanilla JS, single file. The card stylesheet is a constant (no config values are interpolated into
 // it); per-card values are custom properties set inline on the card root. Names are escaped.
 
-const BUILD_NUMBER = 'v2026.11.18.4';
+const BUILD_NUMBER = 'v2026.11.26.5';
 const VERSION = BUILD_NUMBER.slice(1);
 const CARD_TAG = 'easy-camera-grid-card';
 const EDITOR_TAG = 'easy-camera-grid-card-editor';
@@ -25,6 +25,7 @@ const STREAM_TAG = 'ha-camera-stream';
 
 const TILE_MODES = ['snapshot', 'live'];
 const FITS = ['cover', 'contain', 'fill'];
+const TILE_RATIOS = ['cell', '16:9', 'native'];   // cell: fill the grid cell; 16:9: every tile; native: each camera's own
 const ORIENTATIONS = ['auto', 'landscape', 'portrait'];
 
 const DEFAULTS = {
@@ -32,6 +33,7 @@ const DEFAULTS = {
   tile_mode: 'snapshot',    // default for every tile: snapshot | live
   refresh_seconds: 2,       // default snapshot refresh
   tile_fit: 'cover',
+  tile_ratio: 'cell',       // shape of a tile: cell (as the grid cuts it) | 16:9 | native (each camera's own ratio)
   main_fit: 'contain',
   muted: true,              // large pane audio
   show_names: true,         // name on each tile
@@ -40,6 +42,7 @@ const DEFAULTS = {
   orientation: 'auto',
   height: 'fill',           // 'fill' (rest of the screen) or a CSS length (600px, 70vh)
   gap: 6,                   // px between pane and tiles
+  // columns: a number, or 'auto' (the number of columns that makes the tiles biggest)
   landscape: { main_position: 'left', main_size: 60, columns: 3, rows: 0 },
   portrait: { main_position: 'top', main_size: 45, columns: 3, rows: 0 },
 };
@@ -48,6 +51,9 @@ const POSITIONS = { landscape: ['left', 'right'], portrait: ['top', 'bottom'] };
 // View state outside the element: the dashboard editor replaces the card element on many edits, and the
 // camera you tapped should still be the live one afterwards. Keyed by the camera list.
 const VIEW = new Map();
+// The picture shape each camera was last seen with (width / height), kept for tile_ratio: native.
+const RATIOS = new Map();
+const WIDE = 16 / 9;
 const viewKey = (cfg) => cfg.cameras.map((c) => c.entity).join('|');
 
 // Config keys whose change needs the tiles rebuilt; anything else is patched in place.
@@ -77,6 +83,7 @@ function normalizeConfig(raw = {}) {
   c.tile_mode = oneOf(c.tile_mode, TILE_MODES, DEFAULTS.tile_mode);
   c.refresh_seconds = clamp(c.refresh_seconds, 0.5, 3600, DEFAULTS.refresh_seconds);
   c.tile_fit = oneOf(c.tile_fit, FITS, DEFAULTS.tile_fit);
+  c.tile_ratio = oneOf(c.tile_ratio, TILE_RATIOS, DEFAULTS.tile_ratio);
   c.main_fit = oneOf(c.main_fit, FITS, DEFAULTS.main_fit);
   c.orientation = oneOf(c.orientation, ORIENTATIONS, 'auto');
   c.reset_after = clamp(c.reset_after, 0, 86400, 0);
@@ -90,7 +97,8 @@ function normalizeConfig(raw = {}) {
     c[o] = {
       main_position: oneOf(v.main_position, POSITIONS[o], d.main_position),
       main_size: clamp(v.main_size, 10, 90, d.main_size),
-      columns: Math.round(clamp(v.columns, 1, 12, d.columns)),
+      // 0 = auto
+      columns: v.columns === 'auto' || Number(v.columns) === 0 ? 0 : Math.round(clamp(v.columns, 1, 12, d.columns)),
       rows: Math.round(clamp(v.rows, 0, 12, 0)),
     };
   }
@@ -98,23 +106,53 @@ function normalizeConfig(raw = {}) {
   return c;
 }
 
-/** What a tile of this camera does: mode, refresh, fit (camera setting, else the card default). */
+/** What a tile of this camera does: mode, refresh, fit (camera setting, else the card default) and its
+ *  ratio (null: it fills its grid cell). With a tile ratio the picture fills the tile (cover): a camera that
+ *  is not 16:9 is cropped in 16:9, and a native tile has its camera's shape already. */
 function tileSettings(cfg, cam) {
+  const ratio = cfg.tile_ratio === '16:9' ? WIDE : cfg.tile_ratio === 'native' ? (RATIOS.get(cam.entity) || WIDE) : null;
   return {
     mode: cam.tile_mode || cfg.tile_mode,
     refresh: cam.refresh_seconds ?? cfg.refresh_seconds,
-    fit: cam.fit || cfg.tile_fit,
+    fit: cam.fit || (ratio ? 'cover' : cfg.tile_fit),
+    ratio,
   };
 }
 
 /** Cameras in the grid: every camera except the one in the large pane, in config order. */
 const gridCameras = (cfg, mainId) => cfg.cameras.filter((c) => c.entity !== mainId);
 
-/** Layout for an orientation. rows 0 = as many as the tiles need. */
-function layoutFor(cfg, orientation, tileCount) {
+/**
+ * The number of columns that makes the tiles biggest, for `n` tiles in a W x H area (px) with `gap` between.
+ * ratio: the tiles' width / height. fill: the tiles take their whole cell (so the best count is the one whose
+ * cell is closest to the ratio); else the tiles keep their ratio and only have to fit. rows: a set number of
+ * rows decides the columns. Returns { columns, rows, width } (width: the tile width, px).
+ */
+function autoGrid(W, H, gap, n, ratio, fill = false, rows = 0) {
+  n = Math.max(1, n);
+  let best = null;
+  const counts = rows > 0 ? [Math.min(n, Math.ceil(n / rows))] : Array.from({ length: n }, (_, i) => i + 1);
+  for (const c of counts) {
+    const r = Math.ceil(n / c);
+    const cw = (W - (c - 1) * gap) / c;
+    const ch = (H - (r - 1) * gap) / r;
+    const width = fill ? cw : Math.min(cw, ch * ratio);
+    const score = fill ? -Math.abs(Math.log(cw / ch / ratio)) : width;
+    if (!best || score > best.score + 1e-9) best = { columns: c, rows: r, width, score };
+  }
+  return { columns: best.columns, rows: best.rows, width: Math.max(1, best.width) };
+}
+
+/** Layout for an orientation. rows 0 = as many as the tiles need. columns 0 (auto) needs the grid's size:
+ *  area = { width, height, ratio }; without it (not on screen yet) auto is 3 columns. */
+function layoutFor(cfg, orientation, tileCount, area) {
   const l = cfg[orientation];
-  const rows = l.rows || Math.max(1, Math.ceil(tileCount / l.columns));
-  return { ...l, rows };
+  if (l.columns) return { ...l, rows: l.rows || Math.max(1, Math.ceil(tileCount / l.columns)), auto: false };
+  if (!area || !(area.width > 0) || !(area.height > 0)) {
+    return { ...l, columns: 3, rows: l.rows || Math.max(1, Math.ceil(tileCount / 3)), auto: false };
+  }
+  const g = autoGrid(area.width, area.height, area.gap ?? cfg.gap, tileCount, area.ratio, cfg.tile_ratio === 'cell', l.rows);
+  return { ...l, columns: g.columns, rows: g.rows, tileWidth: g.width, auto: true };
 }
 
 const resolveOrientation = (cfg, portraitScreen) =>
@@ -184,6 +222,9 @@ ha-card { overflow: hidden; height: 100%; }
 .tile { display: block; width: 100%; height: 100%; font: inherit; position: relative; background: #111; border-radius: 6px; overflow: hidden; cursor: pointer; padding: 0; border: 0;
   -webkit-tap-highlight-color: transparent; }
 .tile:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); }
+.grid.ratio { grid-auto-rows: auto; align-content: start; }
+.grid.ratio .tile { height: auto; aspect-ratio: var(--ecg-tile-ratio, 1.7778); }
+.grid.ratio.auto { grid-template-columns: repeat(var(--ecg-cols), var(--ecg-colw)); align-content: center; justify-content: center; }
 .tile img, .tile ha-camera-stream { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: var(--fit, cover); pointer-events: none; }
 .tile .label { left: 6px; bottom: 4px; font-size: 12px; }
 .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 12px; text-align: center; padding: 4px; }
@@ -234,6 +275,7 @@ class EasyCameraGridCard extends HTMLElement {
     for (const t of this._tiles.values()) {
       const s = tileSettings(cfg, t.cam = cfg.cameras.find((c) => c.entity === t.cam.entity) || t.cam);
       t.el.style.setProperty('--fit', s.fit);
+      this._setRatio(t.el, s.ratio);
       if (s.refresh !== t.refresh) { t.refresh = s.refresh; if (t.timer) this._loadSnapshot(t); }
     }
     this._applyLayout();
@@ -311,11 +353,29 @@ class EasyCameraGridCard extends HTMLElement {
     el.dataset.entity = cam.entity;
     const s = tileSettings(this._config, cam);
     el.style.setProperty('--fit', s.fit);
+    this._setRatio(el, s.ratio);
     el.innerHTML = `${s.mode === 'snapshot' ? '<img alt="">' : ''}<div class="msg"></div>${
       this._config.show_names ? '<div class="label"></div>' : ''}`;
     const t = { cam, el, img: el.querySelector('img'), msg: el.querySelector('.msg'), timer: null, busy: false, mode: s.mode, refresh: s.refresh, stream: null, failed: false };
     this._paintTile(t);
     return t;
+  }
+
+  _setRatio(el, ratio) {
+    if (ratio) el.style.setProperty('--ecg-tile-ratio', String(ratio)); else el.style.removeProperty('--ecg-tile-ratio');
+  }
+
+  /** A snapshot arrived: remember the camera's shape; tiles with their own ratio follow it. */
+  _noteRatio(t, w, h) {
+    if (!(w > 0 && h > 0)) return;
+    const ratio = w / h, old = RATIOS.get(t.cam.entity);
+    if (old && Math.abs(old / ratio - 1) < 0.01) return;
+    RATIOS.set(t.cam.entity, ratio);
+    if (this._config.tile_ratio !== 'native') return;
+    this._setRatio(t.el, ratio);
+    if (this._ratioFrame) return;
+    const run = () => { this._ratioFrame = 0; this._applyLayout(); };
+    this._ratioFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (run(), 0);
   }
 
   _paintTile(t) {
@@ -388,18 +448,30 @@ class EasyCameraGridCard extends HTMLElement {
     const cfg = this._config;
     const portraitScreen = window.matchMedia ? window.matchMedia('(orientation: portrait)').matches : window.innerHeight > window.innerWidth;
     const o = resolveOrientation(cfg, portraitScreen);
-    const l = layoutFor(cfg, o, Math.max(0, cfg.cameras.length - 1));
     const r = this._root;
+    const pos = cfg[o].main_position;
     r.classList.toggle('landscape', o === 'landscape');
     r.classList.toggle('portrait', o === 'portrait');
-    r.classList.toggle('swap', l.main_position === 'right' || l.main_position === 'bottom');
-    const a = `${l.main_size}%`, b = 'minmax(0, 1fr)';
+    r.classList.toggle('swap', pos === 'right' || pos === 'bottom');
+    const a = `${cfg[o].main_size}%`, b = 'minmax(0, 1fr)';
     const swap = r.classList.contains('swap');
     r.style.setProperty('--ecg-a', swap ? b : `calc(${a} - var(--ecg-gap) / 2)`);
     r.style.setProperty('--ecg-b', swap ? `calc(${a} - var(--ecg-gap) / 2)` : b);
+    r.style.setProperty('--ecg-height', this._height());
+    // The grid's own size (it follows from the pane size and the height): auto columns are worked out from it
+    const tiles = [...this._tiles.values()].filter((t) => t.cam.entity !== this._mainId);
+    const ratioMode = cfg.tile_ratio !== 'cell';
+    const ratios = tiles.map((t) => (cfg.tile_ratio === 'native' ? RATIOS.get(t.cam.entity) || WIDE : WIDE));
+    const area = {
+      width: this._grid.clientWidth, height: this._grid.clientHeight, gap: cfg.gap,
+      ratio: ratios.length ? ratios.reduce((x, y) => x + y, 0) / ratios.length : WIDE,
+    };
+    const l = layoutFor(cfg, o, Math.max(0, cfg.cameras.length - 1), area);
+    this._grid.classList.toggle('ratio', ratioMode);
+    this._grid.classList.toggle('auto', ratioMode && l.auto);
     this._grid.style.setProperty('--ecg-cols', l.columns);
     this._grid.style.setProperty('--ecg-rows', l.rows);
-    r.style.setProperty('--ecg-height', this._height());
+    if (l.tileWidth) this._grid.style.setProperty('--ecg-colw', `${Math.floor(l.tileWidth)}px`);
     this._orientation = o;
   }
 
@@ -461,6 +533,7 @@ class EasyCameraGridCard extends HTMLElement {
     pre.onload = async () => {
       try { if (typeof pre.decode === 'function') await pre.decode(); } catch (_e) { /* show it anyway */ }
       if (t.img && t.img.parentNode) { t.img.replaceWith(pre); t.img = pre; }
+      this._noteRatio(t, pre.naturalWidth, pre.naturalHeight);
       this._setFailed(t, false);
       next();
     };
@@ -659,6 +732,7 @@ const EXTRA_EDITOR_CSS = `
 `;
 
 const ENTITY_LIST_ID = 'ecge-cameras';
+const RATIO_OPTIONS = [['cell', 'Fill the grid cell'], ['16:9', '16:9'], ['native', 'Native ratio of each camera']];
 const FIT_OPTIONS = [['cover', 'Fill (crop the edges)'], ['contain', 'Whole picture'], ['fill', 'Stretch']];
 
 class EasyCameraGridCardEditor extends HTMLElement {
@@ -806,7 +880,12 @@ class EasyCameraGridCardEditor extends HTMLElement {
       ${this._group('Picture', true)}
       ${this._select('tile_mode', 'Tile shows', [['snapshot', 'Snapshot (JPEG)'], ['live', 'Live stream']])}
       ${snap ? this._slider('refresh_seconds', 'Refresh every', 0.5, 30, 0.5, fmtSecs) : this._hint('Every tile streaming live uses much more of the tablet than snapshots.')}
-      ${this._select('tile_fit', 'Fit', FIT_OPTIONS)}
+      ${this._group('Shape')}
+      ${this._select('tile_ratio', 'Tile shape', RATIO_OPTIONS)}
+      ${{ cell: this._hint('Tiles fill the cells the columns and rows make, so their shape follows the layout.'),
+        '16:9': this._hint('Every tile is 16:9. A camera with another ratio fills its tile (the edges are cropped) unless it has its own Fit.'),
+        native: this._hint('Each tile has the shape of its camera and shows the whole picture. Cameras you have not seen a picture from yet start as 16:9.') }[this._val('tile_ratio')]}
+      ${this._val('tile_ratio') === 'cell' ? this._select('tile_fit', 'Fit', FIT_OPTIONS) : ''}
       ${this._group('Label')}
       ${this._check('show_names', 'Show the camera name')}`;
   }
@@ -825,13 +904,20 @@ class EasyCameraGridCardEditor extends HTMLElement {
       ${this._hint('Counted from the last touch on the card.')}`;
   }
 
+  /** Grid columns: a slider, or Auto (the number that makes the tiles biggest). */
+  _columns(o) {
+    const path = `${o}.columns`, auto = Number(this._val(path)) === 0;
+    return `<div class="ecge-row ecge-nowrap"><label class="lbl">Grid columns</label>
+      <label class="ecge-check"><input type="checkbox" data-cols-auto="${o}"${auto ? ' checked' : ''}>Auto</label></div>
+      ${auto ? '' : this._slider(path, 'Number of columns', 1, 8, 1, String)}`;
+  }
+
   _layoutBody() {
     const fill = this._val('height') === 'fill';
-    const count = (n) => String(n);
     const one = (o, positions) => this._sub(`layout-${o}`, o === 'landscape' ? 'Landscape' : 'Portrait',
       `${this._select(`${o}.main_position`, 'Large pane', positions)}
       ${this._slider(`${o}.main_size`, 'Large pane size', 20, 90, 1, (n) => `${n}%`)}
-      ${this._slider(`${o}.columns`, 'Grid columns', 1, 8, 1, count)}
+      ${this._columns(o)}
       ${this._slider(`${o}.rows`, 'Grid rows', 0, 8, 1, (n) => (n ? String(n) : 'Auto'))}`);
     return `${this._hint('Landscape and portrait each have their own layout. With “Follow the screen” the card switches when the tablet turns.')}
       ${this._group('Screen', true)}
@@ -844,7 +930,7 @@ class EasyCameraGridCardEditor extends HTMLElement {
       ${this._group('Layouts')}
       ${one('landscape', [['left', 'Left'], ['right', 'Right']])}
       ${one('portrait', [['top', 'Top'], ['bottom', 'Bottom']])}
-      ${this._hint('Rows “Auto” fits every tile; a set number of rows scrolls the grid when there are more tiles.')}`;
+      ${this._hint('Columns “Auto” picks the number that makes the tiles biggest. Rows “Auto” fits every tile; a set number of rows scrolls the grid when there are more tiles. With a 16:9 or native tile shape the tiles keep their shape, so the rows only decide the columns when those are Auto.')}`;
   }
 
   _render() {
@@ -880,6 +966,7 @@ class EasyCameraGridCardEditor extends HTMLElement {
       this._set(el.dataset.path, el.value.trim());
       if (el.tagName === 'SELECT') this._render();
     }));
+    all('[data-cols-auto]', (el) => el.addEventListener('change', () => { this._set(`${el.dataset.colsAuto}.columns`, el.checked ? 'auto' : 3); this._render(); }));
     all('[data-bool]', (el) => el.addEventListener('change', () => this._set(el.dataset.bool, el.checked)));
     // sliders: readout follows while dragging, the value is written on release
     all('input[data-slider]', (el) => {
@@ -957,7 +1044,7 @@ function fmtSecs(n) {
 
 // Test hooks (pure helpers; no effect in the browser)
 EasyCameraGridCard._test = {
-  BUILD_NUMBER, VERSION, DEFAULTS, CARD_CSS, normalizeConfig, tileSettings, gridCameras, layoutFor,
+  BUILD_NUMBER, VERSION, DEFAULTS, CARD_CSS, normalizeConfig, tileSettings, gridCameras, layoutFor, autoGrid, RATIOS,
   resolveOrientation, snapshotUrl, camName, ensureStreamElement, tileMessage, fmtSecs, VIEW,
 };
 

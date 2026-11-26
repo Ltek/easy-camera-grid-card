@@ -1,5 +1,16 @@
 # Changelog
 
+## v2026.11.26.5
+
+**Added**
+- **Tile shape** (Grid tiles → Tile shape; `tile_ratio`): *Fill the grid cell* (as before), *16:9* (every tile is
+  16:9; a camera with another ratio fills its tile and the edges are cropped, unless it has its own Fit), or
+  *Native ratio of each camera* (each tile has its camera's own shape and shows the whole picture; the shape is
+  learned from the first snapshot).
+- **Grid columns: Auto** (`columns: auto`, per orientation): the number of columns that makes the tiles biggest
+  for the grid's size, worked out again when the screen turns or the pane changes. With a tile shape the grid is
+  centred and all tiles fit; a set number of rows then decides the columns.
+
 ## v2026.11.18.4
 
 - Snapshot tiles no longer flash black on every refresh. The next picture is loaded and decoded off-screen and
