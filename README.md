@@ -1,10 +1,20 @@
-# Easy Camera Grid Card (Ltek)
+<h1 align="center">Easy Camera Grid Card (Ltek)</h1>
 
-[![Add to HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Ltek&repository=easy-camera-grid-card&category=plugin)
+<p align="center">
+  <img src="brand/icon.png" alt="Easy Camera Grid Card" width="128">
+</p>
 
-A Home Assistant Dashboard card for wall panels and tablets: one large **live** camera, and every other
-camera as a **snapshot** tile that refreshes every few seconds. Tap a tile and that camera becomes the
-live one. History is in [CHANGELOG.md](CHANGELOG.md).
+<p align="center">
+  <strong>One large live camera, every other camera as a fast snapshot tile</strong><br>
+  For wall panels and tablets. Tap a tile and that camera becomes the live one.<br>
+  <a href="CHANGELOG.md">Version history</a>
+</p>
+
+<p align="center">
+  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=Ltek&repository=easy-camera-grid-card&category=plugin"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open your Home Assistant instance and open this repository in HACS."></a>
+</p>
+
+---
 
 ![Easy Camera Grid Card (Ltek), landscape](screenshots/01-landscape.png)
 
